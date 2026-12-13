@@ -15,10 +15,12 @@ export function createApp() {
     .split(',')
     .map((o) => o.trim().replace(/\/$/, ''))
     .filter(Boolean);
+  const mobileOrigins = ['https://localhost', 'http://localhost', 'capacitor://localhost'];
+  const allowedOrigins = Array.from(new Set([...rawOrigins, ...mobileOrigins]));
   app.use(helmet());
   app.use(
     cors({
-      origin: rawOrigins.length <= 1 ? rawOrigins[0] : rawOrigins,
+      origin: allowedOrigins,
     })
   );
   app.use(express.json({ limit: '1mb' }));
