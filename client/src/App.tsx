@@ -435,15 +435,6 @@ export default function App() {
           <div className="topbar-left">
             <button
               type="button"
-              className="mobile-menu-btn"
-              onClick={() => setMobileNavOpen((o) => !o)}
-              aria-label="Open navigation menu"
-              aria-expanded={mobileNavOpen}
-            >
-              ☰ Menu
-            </button>
-            <button
-              type="button"
               className="collapse-btn"
               onClick={() => setCollapsed((c) => !c)}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -451,7 +442,7 @@ export default function App() {
             >
               {collapsed ? '»' : '«'}
             </button>
-            <div>
+            <div className="topbar-title-wrap">
               <div className="header-bank-title">
                 {BANK_NAME} · {BANK_LOCATION}
               </div>
@@ -462,6 +453,16 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              onClick={() => setMobileNavOpen((o) => !o)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+              title="Menu"
+            >
+              ☰
+            </button>
             <button
               type="button"
               className="notif-btn"
