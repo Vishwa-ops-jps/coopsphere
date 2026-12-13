@@ -554,7 +554,21 @@ select:focus {
   margin-bottom: 4px;
 }
 
-.quick-grid,
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 10px;
+}
+
+.quick-grid .btn {
+  width: 100%;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
 .mix {
   display: flex;
   flex-wrap: wrap;
@@ -944,6 +958,15 @@ select:focus {
   .grid-2 {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+  .quick-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  .quick-grid .btn {
+    padding: 8px 10px;
+    font-size: 12.5px;
+    min-height: 44px;
   }
   .panel {
     padding: 14px 12px;
