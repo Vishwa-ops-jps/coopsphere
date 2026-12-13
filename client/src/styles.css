@@ -3,8 +3,6 @@
   --royal: #153E7A;
   --gold: #EBA51C;
   --gold-soft: #FDF6E3;
-  --dark-orange: #C2410C;
-  --border-black: #111827;
   --white: #FFFFFF;
   --bg-light: #F5F7FB;
   --ink: #172D4D;
@@ -245,10 +243,9 @@ main {
   margin-bottom: 20px;
   padding: 12px 16px;
   background: var(--white);
-  border: 1.5px solid var(--border-black);
-  border-top: 3px solid var(--dark-orange);
+  border: 1.5px solid var(--navy);
   border-radius: 12px;
-  box-shadow: 0 2px 6px rgba(17, 24, 39, 0.08);
+  box-shadow: 0 2px 6px rgba(8, 47, 104, 0.08);
 }
 
 .topbar-left {
@@ -341,16 +338,14 @@ main {
   padding: 16px 18px;
   background: var(--white);
   color: var(--ink);
-  border: 1.5px solid var(--border-black);
-  border-top: 3px solid var(--dark-orange);
-  box-shadow: 0 2px 6px rgba(17, 24, 39, 0.08);
+  border: 1.5px solid var(--navy);
+  box-shadow: 0 2px 6px rgba(8, 47, 104, 0.08);
 }
 
 .card.g2,
 .card.g3,
 .card.g4 {
-  border-color: var(--border-black);
-  border-top-color: var(--dark-orange);
+  border-color: var(--navy);
 }
 
 .card b {
@@ -369,11 +364,10 @@ main {
 
 .panel {
   background: var(--white);
-  border: 1.5px solid var(--border-black);
-  border-top: 3px solid var(--dark-orange);
+  border: 1.5px solid var(--navy);
   border-radius: 12px;
   padding: 18px;
-  box-shadow: 0 2px 6px rgba(17, 24, 39, 0.07);
+  box-shadow: 0 2px 6px rgba(8, 47, 104, 0.07);
   margin-bottom: 18px;
   overflow-x: auto;
 }
@@ -619,11 +613,10 @@ select:focus {
   width: 100%;
   max-width: 440px;
   background: var(--white);
-  border: 1.5px solid var(--border-black);
-  border-top: 3px solid var(--dark-orange);
+  border: 1.5px solid var(--navy);
   border-radius: 14px;
   padding: 30px 28px;
-  box-shadow: 0 10px 30px rgba(17, 24, 39, 0.1);
+  box-shadow: 0 10px 30px rgba(8, 47, 104, 0.1);
 }
 
 .login-brand {
@@ -737,10 +730,9 @@ select:focus {
   width: 340px;
   max-height: 460px;
   background: var(--white);
-  border: 1.5px solid var(--border-black);
-  border-top: 3px solid var(--dark-orange);
+  border: 1.5px solid var(--navy);
   border-radius: 14px;
-  box-shadow: 0 12px 32px rgba(17, 24, 39, 0.2);
+  box-shadow: 0 12px 32px rgba(8, 47, 104, 0.2);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -870,7 +862,7 @@ select:focus {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border: 1.5px solid var(--border-black);
+    border: 1.5px solid var(--navy);
     background: var(--navy);
     color: var(--white);
     border-radius: 8px;
