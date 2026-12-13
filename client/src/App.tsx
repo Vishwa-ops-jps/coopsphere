@@ -54,6 +54,7 @@ function Login({
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const displayError = err || notice || '';
 
   return (
@@ -72,6 +73,26 @@ function Login({
             <div className="login-tagline">{BANK_TAGLINE}</div>
           </div>
 
+          <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+            <button
+              type="button"
+              className={`btn sm ${mode === 'signin' ? '' : 'alt'}`}
+              style={{ flex: 1, opacity: mode === 'signin' ? 1 : 0.7 }}
+              onClick={() => { setMode('signin'); setErr(''); onClearNotice(); }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              className={`btn sm ${mode === 'signup' ? '' : 'alt'}`}
+              style={{ flex: 1, opacity: mode === 'signup' ? 1 : 0.7 }}
+              onClick={() => { setMode('signup'); setErr(''); onClearNotice(); }}
+            >
+              Customer Signup
+            </button>
+          </div>
+
+          {mode === 'signin' ? (
           <form
             className="login-form"
             onSubmit={async (e) => {
@@ -106,7 +127,7 @@ function Login({
               Username
               <input
                 name="username"
-                placeholder="Enter your staff username"
+                placeholder="Staff or Customer username"
                 autoFocus
                 autoComplete="username"
                 required
@@ -144,6 +165,63 @@ function Login({
               {loading ? 'Signing in...' : 'Sign In'}
             </button>
           </form>
+          ) : (
+          <form
+            className="login-form"
+            onSubmit={async (e) => {
+              const f = fd(e);
+              if (loading) return;
+              onClearNotice();
+              setLoading(true);
+              setErr('');
+              try {
+                const d = await api('/auth/customer-register', 'POST', {
+                  account_number: f.account_number,
+                  phone: f.phone,
+                  email: f.email,
+                  username: f.username,
+                  password: f.password,
+                });
+                sessionStorage.setItem('t', d.token);
+                sessionStorage.setItem('u', JSON.stringify(d.user));
+                onOk(d.user);
+              } catch (error) {
+                setErr(error instanceof Error ? error.message : 'Signup failed. Please check your details.');
+              } finally {
+                setLoading(false);
+              }
+            }}
+          >
+            <label>
+              Bank Account Number
+              <input name="account_number" placeholder="e.g. A100001" required />
+            </label>
+            <label>
+              Registered Mobile Number
+              <input name="phone" type="tel" placeholder="10-digit mobile linked to account" required />
+            </label>
+            <label>
+              Email ID
+              <input name="email" type="email" placeholder="you@example.com" required />
+            </label>
+            <label>
+              Create Login Username
+              <input name="username" placeholder="e.g. A100001 or your name" required />
+            </label>
+            <label>
+              Create Password (min 6 chars)
+              <input name="password" type="password" minLength={6} placeholder="Create a password" required />
+            </label>
+            {displayError && (
+              <div className="err" role="alert">
+                {displayError}
+              </div>
+            )}
+            <button className="btn login-submit" disabled={loading}>
+              {loading ? 'Creating Login...' : 'Activate & Sign In'}
+            </button>
+          </form>
+          )}
         </div>
       </div>
 

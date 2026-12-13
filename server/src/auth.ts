@@ -126,3 +126,93 @@ authRouter.post(
     res.json({ token: jwt.sign(p, secret, { expiresIn: '2h' }), user: p });
   })
 );
+
+function normalizePhone(phone: unknown): string {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+authRouter.post(
+  '/customer-register',
+  loginRateLimit,
+  wrap(async (req, res) => {
+    const { account_number, phone, email, username, password } = req.body || {};
+    const acctNo = typeof account_number === 'string' ? account_number.trim() : '';
+    const normPhone = normalizePhone(phone);
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const cleanUser =
+      typeof username === 'string' && username.trim() ? username.trim() : acctNo;
+
+    if (!acctNo || !normPhone || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new HttpError('Account number, registered phone number, and valid email are required');
+    }
+    if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+      throw new HttpError('Password must be 6–128 characters');
+    }
+
+    const r = await pool.query(
+      `SELECT m.*, a.account_number, b.name AS branch_name
+       FROM accounts a
+       JOIN members m ON m.id = a.member_id
+       LEFT JOIN branches b ON b.id = m.branch_id
+       WHERE UPPER(a.account_number) = UPPER($1) AND a.status <> 'closed'`,
+      [acctNo]
+    );
+    const member = r.rows[0];
+    if (!member) {
+      throw new HttpError('Bank account number not found', 404);
+    }
+    const storedPhone = normalizePhone(member.phone);
+    if (!storedPhone || storedPhone !== normPhone) {
+      throw new HttpError('Phone number does not match the registered number on this account', 403);
+    }
+    if (member.email && String(member.email).trim().toLowerCase() !== cleanEmail) {
+      throw new HttpError('Email ID does not match the email registered on this account', 403);
+    }
+
+    const existingLogin = await pool.query(
+      'SELECT id FROM users WHERE member_id=$1',
+      [member.id]
+    );
+    if (existingLogin.rows.length) {
+      throw new HttpError('Customer login already exists for this account. Please sign in.', 409);
+    }
+    const userTaken = await pool.query(
+      'SELECT id FROM users WHERE LOWER(username)=LOWER($1)',
+      [cleanUser]
+    );
+    if (userTaken.rows.length) {
+      throw new HttpError('Username is already taken. Please choose another username.', 409);
+    }
+
+    if (!member.email) {
+      await pool.query('UPDATE members SET email=$1 WHERE id=$2', [cleanEmail, member.id]);
+    }
+
+    const hash = await bcrypt.hash(password, 12);
+    const created = (
+      await pool.query(
+        `INSERT INTO users(username, password_hash, name, role, branch_id, member_id)
+         VALUES($1, $2, $3, 'member', $4, $5)
+         RETURNING id, role, branch_id, name, member_id`,
+        [cleanUser, hash, member.name, member.branch_id, member.id]
+      )
+    ).rows[0];
+
+    await audit(pool, created.id, 'customer_register', 'member', member.id, {
+      account_number: member.account_number,
+      username: cleanUser,
+    });
+
+    const secret = getJwtSecret();
+    const p: AuthUser = {
+      id: created.id,
+      role: created.role,
+      branch_id: created.branch_id,
+      name: created.name,
+      branch_name: member.branch_name,
+      member_id: created.member_id,
+    };
+    res.status(201).json({ token: jwt.sign(p, secret, { expiresIn: '2h' }), user: p });
+  })
+);
