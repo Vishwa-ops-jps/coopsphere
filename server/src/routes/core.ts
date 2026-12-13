@@ -266,7 +266,223 @@ coreRouter.get(
         [u.member_id]
       )
     ).rows;
-    res.json({ profile, accounts, transactions, loans });
+    const payments = (
+      await pool.query(
+        'SELECT * FROM payments WHERE member_id=$1 ORDER BY created_at DESC LIMIT 30',
+        [u.member_id]
+      )
+    ).rows;
+    res.json({ profile, accounts, transactions, loans, payments });
+  })
+);
+
+coreRouter.post(
+  '/portal/pay-upi',
+  auth('member'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    if (!u.member_id) throw new HttpError('Member profile not linked', 404);
+    const { purpose, loan_id, account_id, reference_no } = req.body || {};
+    const rawAmount = Number(req.body?.amount);
+    const amount = Number.isFinite(rawAmount) ? Math.round(rawAmount * 100) : NaN;
+    if (!['emi', 'deposit', 'fee'].includes(purpose) || !Number.isSafeInteger(amount) || !(amount > 0)) {
+      throw new HttpError('Enter a valid purpose and amount');
+    }
+    const ref =
+      typeof reference_no === 'string' && reference_no.trim()
+        ? reference_no.trim()
+        : 'UPI-' + Math.random().toString(36).slice(2, 10).toUpperCase();
+    const r = await pool.query(
+      `INSERT INTO payments(reference_no, member_id, loan_id, account_id, purpose, channel, amount, status, collected_by)
+       VALUES($1, $2, $3, $4, $5, 'UPI', $6, 'pending', $7) RETURNING *`,
+      [ref, u.member_id, loan_id || null, account_id || null, purpose, amount, u.id]
+    );
+    await audit(pool, u.id, 'portal_pay_upi', 'payment', r.rows[0].id, { amount, purpose });
+    res.status(201).json(r.rows[0]);
+  })
+);
+
+coreRouter.post(
+  '/portal/loans',
+  auth('member'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    if (!u.member_id) throw new HttpError('Member profile not linked', 404);
+    const { product } = req.body || {};
+    const validProducts = ['personal', 'gold', 'business', 'agricultural', 'vehicle', 'mortgage'];
+    const rawPrincipal = Number(req.body?.principal);
+    const principal = Number.isFinite(rawPrincipal) ? Math.round(rawPrincipal * 100) : NaN;
+    const rate = Number(req.body?.rate ?? 10.5);
+    const months = Number(req.body?.months);
+    if (
+      !validProducts.includes(product) ||
+      !Number.isSafeInteger(principal) ||
+      !(principal > 0) ||
+      !Number.isFinite(rate) ||
+      !(rate > 0) ||
+      !Number.isInteger(months) ||
+      !(months > 0 && months <= 360)
+    ) {
+      throw new HttpError('Enter valid loan product, principal, rate, and tenure');
+    }
+    const rMonthly = rate / 1200;
+    const emi = Math.round(
+      (principal * rMonthly * (1 + rMonthly) ** months) / ((1 + rMonthly) ** months - 1)
+    );
+    const r = await pool.query(
+      `INSERT INTO loans(member_id, product, principal, rate, months, emi, maker_id)
+       VALUES($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [u.member_id, product, principal, rate, months, emi, u.id]
+    );
+    await audit(pool, u.id, 'portal_loan_apply', 'loan', r.rows[0].id, { product, principal });
+    res.status(201).json(r.rows[0]);
+  })
+);
+
+coreRouter.post(
+  '/portal/transfer',
+  auth('member'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    if (!u.member_id) throw new HttpError('Member profile not linked', 404);
+    const { from_account_id, to_account_number, note } = req.body || {};
+    const rawAmount = Number(req.body?.amount);
+    const amount = Number.isFinite(rawAmount) ? Math.round(rawAmount * 100) : NaN;
+    const targetNo = typeof to_account_number === 'string' ? to_account_number.trim() : '';
+    if (!from_account_id || !targetNo || !Number.isSafeInteger(amount) || !(amount > 0) || amount > 50000000) {
+      throw new HttpError('Enter a valid source account, recipient account number, and amount');
+    }
+
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      const fromRow = (
+        await c.query(
+          'SELECT * FROM accounts WHERE id=$1 AND member_id=$2 FOR UPDATE',
+          [from_account_id, u.member_id]
+        )
+      ).rows[0];
+      if (!fromRow) throw new HttpError('Source account not found', 404);
+      if (fromRow.status !== 'active') throw new HttpError('Source account is not active');
+      if (fromRow.balance < amount) throw new HttpError('Insufficient account balance');
+
+      const toRow = (
+        await c.query(
+          'SELECT * FROM accounts WHERE UPPER(account_number)=UPPER($1) FOR UPDATE',
+          [targetNo]
+        )
+      ).rows[0];
+      if (!toRow) throw new HttpError('Recipient account number not found', 404);
+      if (toRow.status !== 'active') throw new HttpError('Recipient account is not active');
+      if (toRow.id === fromRow.id) throw new HttpError('Cannot transfer to the same account');
+
+      await c.query('UPDATE accounts SET balance=balance-$1 WHERE id=$2', [amount, fromRow.id]);
+      await c.query('UPDATE accounts SET balance=balance+$1 WHERE id=$2', [amount, toRow.id]);
+
+      const descOut = `Transfer to ${toRow.account_number}${note?.trim() ? ': ' + note.trim() : ''}`;
+      const descIn = `Transfer from ${fromRow.account_number}${note?.trim() ? ': ' + note.trim() : ''}`;
+      const txOut = (
+        await c.query(
+          `INSERT INTO transactions(account_id, type, amount, description, maker_id, checker_id, status)
+           VALUES($1, 'withdrawal', $2, $3, $4, $4, 'posted') RETURNING *`,
+          [fromRow.id, amount, descOut, u.id]
+        )
+      ).rows[0];
+      await c.query(
+        `INSERT INTO transactions(account_id, type, amount, description, maker_id, checker_id, status)
+         VALUES($1, 'deposit', $2, $3, $4, $4, 'posted')`,
+        [toRow.id, amount, descIn, u.id]
+      );
+      await c.query(
+        `INSERT INTO vouchers(txn_id, gl_account, debit, credit)
+         VALUES($1, 'Deposits', $2, 0), ($1, 'Deposits', 0, $2)`,
+        [txOut.id, amount]
+      );
+      await audit(c, u.id, 'portal_transfer', 'transaction', txOut.id, {
+        from: fromRow.account_number,
+        to: toRow.account_number,
+        amount,
+      });
+      await c.query('COMMIT');
+      res.status(201).json({ ok: true, transaction: txOut });
+    } catch (e) {
+      await c.query('ROLLBACK');
+      throw e;
+    } finally {
+      c.release();
+    }
+  })
+);
+
+coreRouter.post(
+  '/portal/kyc-upload',
+  auth('member'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    if (!u.member_id) throw new HttpError('Member profile not linked', 404);
+    const { kyc_photo_url, kyc_doc_url } = req.body || {};
+    const valid = (v: unknown) =>
+      v === undefined ||
+      v === null ||
+      (typeof v === 'string' &&
+        /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) &&
+        v.length <= 350000);
+    if (!valid(kyc_photo_url) || !valid(kyc_doc_url) || (!kyc_photo_url && !kyc_doc_url)) {
+      throw new HttpError('Please capture a valid photo or KYC document (max ~250 KB)');
+    }
+    const r = await pool.query(
+      `UPDATE members
+       SET kyc_photo_url = COALESCE($1, kyc_photo_url),
+           kyc_doc_url = COALESCE($2, kyc_doc_url)
+       WHERE id=$3 RETURNING *`,
+      [kyc_photo_url ?? null, kyc_doc_url ?? null, u.member_id]
+    );
+    await audit(pool, u.id, 'portal_kyc_upload', 'member', u.member_id);
+    res.json(r.rows[0]);
+  })
+);
+
+coreRouter.post(
+  '/portal/change-password',
+  auth('member'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    const { current_password, new_password } = req.body || {};
+    if (typeof current_password !== 'string' || typeof new_password !== 'string' || new_password.length < 6 || new_password.length > 128) {
+      throw new HttpError('New password must be 6–128 characters');
+    }
+    const row = (await pool.query('SELECT password_hash FROM users WHERE id=$1', [u.id])).rows[0];
+    if (!row || !(await bcrypt.compare(current_password, row.password_hash))) {
+      throw new HttpError('Current password is incorrect', 401);
+    }
+    const hash = await bcrypt.hash(new_password, 12);
+    await pool.query('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, u.id]);
+    await audit(pool, u.id, 'portal_change_password', 'user', u.id);
+    res.json({ ok: true });
+  })
+);
+
+coreRouter.post(
+  '/portal/fd-rd',
+  auth('member'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    if (!u.member_id) throw new HttpError('Member profile not linked', 404);
+    const { type, tenure_months } = req.body || {};
+    const months = Number(tenure_months);
+    if (!['fd', 'rd'].includes(type) || !Number.isInteger(months) || months < 3 || months > 120) {
+      throw new HttpError('Select FD or RD and a valid tenure (3–120 months)');
+    }
+    const rate = type === 'fd' ? 7.25 : 6.75;
+    const maturityDate = new Date();
+    maturityDate.setMonth(maturityDate.getMonth() + months);
+    const r = await pool.query(
+      `INSERT INTO accounts(member_id, type, balance, interest_rate, tenure_months, maturity_date, branch_id)
+       VALUES($1, $2, 0, $3, $4, $5, $6) RETURNING *`,
+      [u.member_id, type, rate, months, maturityDate.toISOString().slice(0, 10), u.branch_id]
+    );
+    await audit(pool, u.id, 'portal_open_fd_rd', 'account', r.rows[0].id, { type, months });
+    res.status(201).json(r.rows[0]);
   })
 );
 
