@@ -266,6 +266,7 @@ export default function App() {
   const [u, setU] = useState<User | null>(getStoredUser);
   const [v, setV] = useState('Dashboard');
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [apiError, setApiError] = useState('');
@@ -283,9 +284,14 @@ export default function App() {
       setApiError((event as CustomEvent<string>).detail);
     window.addEventListener('auth:expired', onExpired);
     window.addEventListener('api:error', onApiError);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('auth:expired', onExpired);
       window.removeEventListener('api:error', onApiError);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
 
@@ -309,7 +315,17 @@ export default function App() {
 
   return (
     <div className="shell">
-      <nav className={`side ${collapsed ? 'collapsed' : ''}`} aria-label="Main">
+      {mobileNavOpen && (
+        <div
+          className="side-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+      <nav
+        className={`side ${collapsed ? 'collapsed' : ''} ${mobileNavOpen ? 'mobile-open' : ''}`}
+        aria-label="Main"
+      >
         <div className="side-brand">
           <BankLogo variant="compact" />
           {!collapsed && (
@@ -318,6 +334,14 @@ export default function App() {
               <div className="side-brand-loc">{BANK_LOCATION}</div>
             </div>
           )}
+          <button
+            type="button"
+            className="mobile-close-btn"
+            aria-label="Close menu"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            ✕
+          </button>
         </div>
 
         {!collapsed && (
@@ -339,7 +363,10 @@ export default function App() {
               type="button"
               className={`nav-item ${activeItem.key === item.key ? 'on' : ''}`}
               title={item.label}
-              onClick={() => setV(item.key)}
+              onClick={() => {
+                setV(item.key);
+                setMobileNavOpen(false);
+              }}
             >
               <span>{collapsed ? item.short : item.label}</span>
             </button>
@@ -393,6 +420,15 @@ export default function App() {
 
         <header className="topbar">
           <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              onClick={() => setMobileNavOpen((o) => !o)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+            >
+              ☰ Menu
+            </button>
             <button
               type="button"
               className="collapse-btn"
