@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, fd, isTokenExpired, User } from './api';
 import { AiChat } from './components/AiChat';
 import { Accounts, Dashboard, Loans, Members, Transactions } from './pages/CorePages';
+import { PigmyPage } from './pages/PigmyPage';
 import {
   Accounting,
   Audit,
@@ -210,6 +211,13 @@ const NAV_ITEMS: NavDef[] = [
     label: 'Loan Management',
     short: 'LN',
     element: (u) => <Loans role={u.role} />,
+  },
+  {
+    key: 'Pigmy',
+    label: 'Pigmy Collection',
+    short: 'PG',
+    roles: ['cashier', 'officer', 'manager', 'admin'],
+    element: (u) => <PigmyPage role={u.role} />,
   },
   {
     key: 'Payments',

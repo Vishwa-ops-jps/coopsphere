@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { API_BASE, api, Chip, EmptyRow, fd, getToken, inr, Row, useList } from '../api';
 
 export function Accounting({ role }: { role: string }) {
@@ -102,6 +103,26 @@ export function Payments({ role }: { role: string }) {
   const [loans] = useList('/loans');
   const [accounts] = useList('/accounts');
   const [err, setErr] = useState('');
+  const [upiId, setUpiId] = useState('shrichidambaram@sbi');
+  const [upiAmount, setUpiAmount] = useState('500');
+  const [upiNote, setUpiNote] = useState('Loan EMI / Deposit');
+  const [qrDataUrl, setQrDataUrl] = useState('');
+
+  const upiUri =
+    `upi://pay?pa=${encodeURIComponent(upiId.trim())}` +
+    `&pn=${encodeURIComponent('Shri Chidambara Bank')}` +
+    (Number(upiAmount) > 0 ? `&am=${encodeURIComponent(String(Number(upiAmount).toFixed(2)))}` : '') +
+    `&cu=INR&tn=${encodeURIComponent(upiNote.trim() || 'Bank Collection')}`;
+
+  useEffect(() => {
+    if (!upiId.trim()) {
+      setQrDataUrl('');
+      return;
+    }
+    QRCode.toDataURL(upiUri, { width: 220, margin: 2 })
+      .then(setQrDataUrl)
+      .catch(() => setQrDataUrl(''));
+  }, [upiUri, upiId]);
 
   return (
     <>
@@ -109,6 +130,44 @@ export function Payments({ role }: { role: string }) {
       <p className="muted">
         Payment submissions remain pending until settlement is verified; they do not change account balances or loan repayments.
       </p>
+      <div className="panel">
+        <h3>Collect via UPI QR Code</h3>
+        <div className="row" style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
+          <div style={{ flex: '1 1 240px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <label>
+              Bank / Merchant UPI ID
+              <input value={upiId} onChange={(e) => setUpiId(e.target.value)} placeholder="bank@upi" />
+            </label>
+            <label>
+              Amount (₹)
+              <input type="number" min="1" step="0.01" value={upiAmount} onChange={(e) => setUpiAmount(e.target.value)} />
+            </label>
+            <label>
+              Reference / Note
+              <input value={upiNote} onChange={(e) => setUpiNote(e.target.value)} placeholder="Loan EMI / Member No." />
+            </label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <a className="btn sm alt" href={upiUri} style={{ textDecoration: 'none' }}>
+                Open UPI App
+              </a>
+              {qrDataUrl && (
+                <a className="btn sm" href={qrDataUrl} download="shri-chidambara-upi-qr.png" style={{ textDecoration: 'none' }}>
+                  Download QR
+                </a>
+              )}
+            </div>
+          </div>
+          {qrDataUrl && (
+            <div style={{ textAlign: 'center', padding: 12, border: '1.5px solid #082F68', borderRadius: 12, background: '#fff' }}>
+              <img src={qrDataUrl} alt="UPI Payment QR Code" style={{ width: 180, height: 180, display: 'block' }} />
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#082F68', marginTop: 6 }}>
+                Scan &amp; Pay ₹{Number(upiAmount || 0).toFixed(2)}
+              </div>
+              <div className="muted" style={{ margin: 0, fontSize: 11 }}>{upiId}</div>
+            </div>
+          )}
+        </div>
+      </div>
       {['cashier', 'officer', 'manager', 'admin'].includes(role) && (
         <form
           className="panel row"

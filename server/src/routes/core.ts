@@ -91,9 +91,18 @@ coreRouter.post(
     const aadhaar = b.aadhaar
       ? String(b.aadhaar).replace(/.(?=.{4})/g, 'X')
       : null;
+    const sanitizeImg = (v: unknown) => {
+      if (!v || typeof v !== 'string') return null;
+      if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) || v.length > 350000) {
+        throw new HttpError('Invalid or oversized KYC image (max ~250 KB)');
+      }
+      return v;
+    };
+    const kycPhotoUrl = sanitizeImg(b.kyc_photo_url);
+    const kycDocUrl = sanitizeImg(b.kyc_doc_url);
     const r = await pool.query(
-      `INSERT INTO members(name,phone,email,pan_masked,aadhaar_masked,dob,address,nominee_name,nominee_relation,kyc_doc_type,branch_id,created_by)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+      `INSERT INTO members(name,phone,email,pan_masked,aadhaar_masked,dob,address,nominee_name,nominee_relation,kyc_doc_type,kyc_photo_url,kyc_doc_url,branch_id,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
       [
         b.name,
         b.phone || null,
@@ -105,6 +114,8 @@ coreRouter.post(
         b.nominee_name || null,
         b.nominee_relation || null,
         b.kyc_doc_type || 'PAN+Aadhaar',
+        kycPhotoUrl,
+        kycDocUrl,
         u.role === 'admin' ? b.branch_id || u.branch_id : u.branch_id,
         u.id,
       ]
@@ -130,6 +141,37 @@ coreRouter.post(
     );
     if (!r.rows.length) throw new HttpError('Member not found', 404);
     await audit(pool, u.id, `kyc_${status}`, 'member', req.params.id);
+    res.json(r.rows[0]);
+  })
+);
+
+coreRouter.post(
+  '/members/:id/documents',
+  auth('officer', 'manager', 'admin'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    const { kyc_photo_url, kyc_doc_url } = req.body || {};
+    const valid = (v: unknown) =>
+      v === undefined ||
+      v === null ||
+      (typeof v === 'string' &&
+        /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) &&
+        v.length <= 350000);
+    if (!valid(kyc_photo_url) || !valid(kyc_doc_url)) {
+      throw new HttpError('Invalid or oversized KYC image (max ~250 KB)');
+    }
+    const branchFilter = u.role === 'admin' ? '' : ' AND branch_id=$4';
+    const r = await pool.query(
+      `UPDATE members
+       SET kyc_photo_url = COALESCE($1, kyc_photo_url),
+           kyc_doc_url = COALESCE($2, kyc_doc_url)
+       WHERE id=$3${branchFilter} RETURNING *`,
+      u.role === 'admin'
+        ? [kyc_photo_url ?? null, kyc_doc_url ?? null, req.params.id]
+        : [kyc_photo_url ?? null, kyc_doc_url ?? null, req.params.id, u.branch_id]
+    );
+    if (!r.rows.length) throw new HttpError('Member not found', 404);
+    await audit(pool, u.id, 'upload_kyc_docs', 'member', req.params.id);
     res.json(r.rows[0]);
   })
 );
@@ -528,6 +570,104 @@ coreRouter.get(
       out.push({ no: i, principal: pr, interest: int, balance: Math.max(0, bal) });
     }
     res.json(out);
+  })
+);
+
+// Pigmy & Daily Collection Agent Mode
+coreRouter.get(
+  '/pigmy/accounts',
+  auth(),
+  wrap(async (req, res) => {
+    const u = me(req);
+    const canViewAll = ['admin', 'auditor'].includes(u.role);
+    const branchFilter = canViewAll ? '' : ' AND a.branch_id=$1';
+    const r = await pool.query(
+      `SELECT a.id, a.account_number, a.type, a.balance, a.status,
+              m.name AS member_name, m.phone AS member_phone, m.member_number,
+              COALESCE((
+                SELECT SUM(t.amount) FROM transactions t
+                WHERE t.account_id = a.id
+                  AND t.type = 'deposit'
+                  AND t.status = 'posted'
+                  AND t.created_at::date = current_date
+              ), 0)::bigint AS collected_today
+       FROM accounts a
+       JOIN members m ON m.id = a.member_id
+       WHERE a.type IN ('pigmy', 'rd') AND a.status = 'active'${branchFilter}
+       ORDER BY m.name ASC`,
+      canViewAll ? [] : [u.branch_id]
+    );
+    res.json(r.rows);
+  })
+);
+
+coreRouter.post(
+  '/pigmy/collect',
+  auth('cashier', 'officer', 'manager', 'admin'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    const { account_id, note } = req.body || {};
+    const rawAmount = Number(req.body?.amount);
+    const amount = Number.isFinite(rawAmount) ? Math.round(rawAmount * 100) : NaN;
+    if (!account_id || !Number.isSafeInteger(amount) || !(amount > 0) || amount > 5000000) {
+      throw new HttpError('Enter a valid Pigmy/RD account and collection amount (₹1 – ₹50,000)');
+    }
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      const acct = (
+        await c.query(
+          `SELECT a.*, m.name AS member_name, m.phone AS member_phone
+           FROM accounts a JOIN members m ON m.id = a.member_id
+           WHERE a.id=$1 FOR UPDATE`,
+          [account_id]
+        )
+      ).rows[0];
+      if (!acct) throw new HttpError('Account not found', 404);
+      if (acct.status !== 'active') throw new HttpError('Account is not active');
+      if (!['pigmy', 'rd'].includes(acct.type)) {
+        throw new HttpError('Daily collection is only for Pigmy or RD accounts');
+      }
+      const desc = note?.trim()
+        ? `Pigmy collection: ${note.trim()}`
+        : `Pigmy daily collection (${acct.type.toUpperCase()})`;
+      const txn = (
+        await c.query(
+          `INSERT INTO transactions(account_id, type, amount, description, maker_id, checker_id, status)
+           VALUES($1, 'deposit', $2, $3, $4, $4, 'posted') RETURNING *`,
+          [account_id, amount, desc, u.id]
+        )
+      ).rows[0];
+      const updated = (
+        await c.query(
+          'UPDATE accounts SET balance = balance + $1 WHERE id = $2 RETURNING balance',
+          [amount, account_id]
+        )
+      ).rows[0];
+      await c.query(
+        `INSERT INTO vouchers(txn_id, gl_account, debit, credit)
+         VALUES($1, 'Cash', $2, 0), ($1, 'Deposits', 0, $2)`,
+        [txn.id, amount]
+      );
+      await audit(c, u.id, 'pigmy_collect', 'transaction', txn.id, {
+        account_id,
+        amount,
+        balance: updated.balance,
+      });
+      await c.query('COMMIT');
+      res.status(201).json({
+        ...txn,
+        account_number: acct.account_number,
+        member_name: acct.member_name,
+        member_phone: acct.member_phone,
+        new_balance: updated.balance,
+      });
+    } catch (e) {
+      await c.query('ROLLBACK');
+      throw e;
+    } finally {
+      c.release();
+    }
   })
 );
 

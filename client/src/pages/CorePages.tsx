@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { api, Chip, EmptyRow, fd, inr, Row, useList } from '../api';
+import { compressImageFile, openPrintableDocument } from '../utils/printDoc';
 
 export function Dashboard({ onNav, userName }: { onNav: (v: string) => void; userName?: string }) {
   const [s, set] = useState<Row | null>(null);
@@ -59,6 +60,7 @@ export function Dashboard({ onNav, userName }: { onNav: (v: string) => void; use
             <button className="btn sm" onClick={() => onNav('Accounts')}>+ Open Account</button>
             <button className="btn sm" onClick={() => onNav('Transactions')}>Deposit / Withdraw</button>
             <button className="btn sm" onClick={() => onNav('Loans')}>+ Loan Application</button>
+            <button className="btn sm alt" onClick={() => onNav('Pigmy')}>Pigmy Collection</button>
             <button className="btn sm alt" onClick={() => onNav('Payments')}>Collect EMI / UPI</button>
             <button className="btn sm alt" onClick={() => onNav('Reports')}>View Reports</button>
           </div>
@@ -100,13 +102,22 @@ export function Members({ role }: { role: string }) {
   const [rows, load] = useList('/members');
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
+  const [photoUrl, setPhotoUrl] = useState('');
+  const [docUrl, setDocUrl] = useState('');
+  const [viewMember, setViewMember] = useState<Row | null>(null);
 
   const add = async (e: FormEvent) => {
     const f = fd(e);
     const form = e.currentTarget as HTMLFormElement;
     try {
-      await api('/members', 'POST', f);
+      await api('/members', 'POST', {
+        ...f,
+        ...(photoUrl ? { kyc_photo_url: photoUrl } : {}),
+        ...(docUrl ? { kyc_doc_url: docUrl } : {}),
+      });
       setErr('');
+      setPhotoUrl('');
+      setDocUrl('');
       form.reset();
       load();
     } catch (x: any) {
@@ -137,7 +148,38 @@ export function Members({ role }: { role: string }) {
           <label>Nominee<input name="nominee_name" /></label>
           <label>Relation<input name="nominee_relation" /></label>
           <label>Address<input name="address" /></label>
+          <label>
+            Member Photo (Camera)
+            <input
+              type="file"
+              accept="image/*"
+              capture="user"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (file) setPhotoUrl(await compressImageFile(file));
+              }}
+            />
+          </label>
+          <label>
+            KYC Doc Photo (Camera)
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (file) setDocUrl(await compressImageFile(file));
+              }}
+            />
+          </label>
           <button className="btn">+ Add member</button>
+          {(photoUrl || docUrl) && (
+            <div style={{ display: 'flex', gap: 10, width: '100%', alignItems: 'center' }}>
+              {photoUrl && <img src={photoUrl} alt="Member preview" style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 8, border: '1.5px solid #082F68' }} />}
+              {docUrl && <img src={docUrl} alt="KYC Doc preview" style={{ width: 68, height: 48, objectFit: 'cover', borderRadius: 8, border: '1.5px solid #082F68' }} />}
+              <span className="muted" style={{ margin: 0 }}>Camera KYC images ready to upload</span>
+            </div>
+          )}
           {err && <div className="err" role="alert">{err}</div>}
         </form>
       )}
@@ -170,6 +212,9 @@ export function Members({ role }: { role: string }) {
                 <td>{r.nominee_name ? `${r.nominee_name} (${r.nominee_relation || ''})` : '—'}</td>
                 <td><Chip s={r.kyc_status} /></td>
                 <td>
+                  {(r.kyc_photo_url || r.kyc_doc_url) && (
+                    <button className="btn sm" onClick={() => setViewMember(r)}>Docs</button>
+                  )}{' '}
                   {['officer', 'manager', 'admin'].includes(role) && r.kyc_status === 'pending' && (
                     <>
                       <button className="btn sm alt" onClick={() => verifyKyc(r.id, 'verified')}>Verify</button>{' '}
@@ -182,6 +227,28 @@ export function Members({ role }: { role: string }) {
           </tbody>
         </table>
       </div>
+      {viewMember && (
+        <div className="panel">
+          <div className="top-row">
+            <h3>KYC Documents — {viewMember.name} ({viewMember.member_number})</h3>
+            <button className="btn sm no" onClick={() => setViewMember(null)}>Close</button>
+          </div>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+            {viewMember.kyc_photo_url && (
+              <div>
+                <div className="muted" style={{ marginBottom: 6 }}>Member Photo</div>
+                <img src={viewMember.kyc_photo_url} alt="Member" style={{ maxWidth: 220, borderRadius: 10, border: '1.5px solid #082F68' }} />
+              </div>
+            )}
+            {viewMember.kyc_doc_url && (
+              <div>
+                <div className="muted" style={{ marginBottom: 6 }}>KYC Document</div>
+                <img src={viewMember.kyc_doc_url} alt="KYC Document" style={{ maxWidth: 320, borderRadius: 10, border: '1.5px solid #082F68' }} />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -191,6 +258,7 @@ export function Accounts({ role }: { role: string }) {
   const [ms] = useList('/members');
   const [err, setErr] = useState('');
   const [stmt, setStmt] = useState<Row[] | null>(null);
+  const [stmtAcct, setStmtAcct] = useState<Row | null>(null);
 
   const setStatus = async (id: string, status: string) => {
     try {
@@ -271,7 +339,15 @@ export function Accounts({ role }: { role: string }) {
                 <td className="num">{inr(r.balance)}</td>
                 <td><Chip s={r.status} /></td>
                 <td>
-                  <button className="btn sm" onClick={() => api(`/accounts/${r.id}/statement`).then(setStmt)}>Statement</button>{' '}
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      setStmtAcct(r);
+                      api(`/accounts/${r.id}/statement`).then(setStmt);
+                    }}
+                  >
+                    Statement
+                  </button>{' '}
                   {['manager', 'accountant', 'admin'].includes(role) && r.status === 'active' && (
                     <button className="btn sm alt" onClick={() => calcInterest(r.id)}>+ Interest</button>
                   )}{' '}
@@ -290,8 +366,45 @@ export function Accounts({ role }: { role: string }) {
       {stmt && (
         <div className="panel">
           <div className="top-row">
-            <h3>Account Statement</h3>
-            <button className="btn sm no" onClick={() => setStmt(null)}>Close</button>
+            <h3>Account Statement {stmtAcct ? `— ${stmtAcct.account_number}` : ''}</h3>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                className="btn sm alt"
+                onClick={() =>
+                  openPrintableDocument({
+                    title: 'Account Passbook / Statement',
+                    subtitle: stmtAcct
+                      ? `${stmtAcct.member_name} · ${stmtAcct.account_number} (${String(stmtAcct.type).toUpperCase()})`
+                      : undefined,
+                    summaryPairs: stmtAcct
+                      ? [
+                          ['Account Number', stmtAcct.account_number],
+                          ['Member', stmtAcct.member_name],
+                          ['Current Balance', inr(stmtAcct.balance)],
+                          ['Status', String(stmtAcct.status).toUpperCase()],
+                        ]
+                      : undefined,
+                    columns: [
+                      { header: 'Date' },
+                      { header: 'Type' },
+                      { header: 'Amount', align: 'right' },
+                      { header: 'Description' },
+                      { header: 'Status' },
+                    ],
+                    rows: stmt.map((t) => [
+                      new Date(t.created_at).toLocaleString(),
+                      String(t.type).toUpperCase(),
+                      inr(t.amount),
+                      t.description || '—',
+                      String(t.status).toUpperCase(),
+                    ]),
+                  })
+                }
+              >
+                PDF / Print Passbook
+              </button>
+              <button className="btn sm no" onClick={() => { setStmt(null); setStmtAcct(null); }}>Close</button>
+            </div>
           </div>
           <table>
             <thead><tr><th>Date</th><th>Type</th><th className="num">Amount</th><th>Description</th><th>Status</th></tr></thead>
@@ -419,6 +532,25 @@ export function Transactions({ role }: { role: string }) {
                 <td>{r.maker}</td>
                 <td><Chip s={r.status} /></td>
                 <td>
+                  <button
+                    className="btn sm"
+                    onClick={() =>
+                      openPrintableDocument({
+                        title: 'Transaction Receipt',
+                        subtitle: `Txn ID: ${r.id}`,
+                        summaryPairs: [
+                          ['Account Number', r.account_number],
+                          ['Member', r.member_name],
+                          ['Type', String(r.type).toUpperCase()],
+                          ['Amount', inr(r.amount)],
+                          ['Status', String(r.status).toUpperCase()],
+                          ['Date', new Date(r.created_at).toLocaleString()],
+                        ],
+                      })
+                    }
+                  >
+                    PDF Receipt
+                  </button>{' '}
                   {['manager', 'admin'].includes(role) && r.status === 'pending' && (
                     <>
                       <button className="btn sm alt" onClick={() => decide(r.id, 'approve')}>Approve</button>{' '}
@@ -443,6 +575,7 @@ export function Loans({ role }: { role: string }) {
   const [ms] = useList('/members');
   const [err, setErr] = useState('');
   const [sch, setSch] = useState<Row[]>([]);
+  const [schLoan, setSchLoan] = useState<Row | null>(null);
   const [elig, setElig] = useState<{ maxEmi: number; maxPrincipal: number } | null>(null);
 
   const decide = async (id: string, d: string) => {
@@ -536,7 +669,15 @@ export function Loans({ role }: { role: string }) {
                 <td><Chip s={r.status} /></td>
                 <td><Chip s={r.npa_status === 'npa' ? 'rejected' : 'active'} /></td>
                 <td>
-                  <button className="btn sm" onClick={() => api(`/loans/${r.id}/schedule`).then(setSch)}>Schedule</button>{' '}
+                  <button
+                    className="btn sm"
+                    onClick={() => {
+                      setSchLoan(r);
+                      api(`/loans/${r.id}/schedule`).then(setSch);
+                    }}
+                  >
+                    Schedule
+                  </button>{' '}
                   {['manager', 'admin'].includes(role) && r.status === 'pending' && (
                     <>
                       <button className="btn sm alt" onClick={() => decide(r.id, 'approve')}>Sanction</button>{' '}
@@ -559,7 +700,37 @@ export function Loans({ role }: { role: string }) {
       </div>
       {sch.length > 0 && (
         <div className="panel">
-          <h3>Repayment schedule</h3>
+          <div className="top-row">
+            <h3>Repayment schedule {schLoan ? `— ${schLoan.member_name}` : ''}</h3>
+            <button
+              className="btn sm alt"
+              onClick={() =>
+                openPrintableDocument({
+                  title: 'Loan EMI Repayment Schedule',
+                  subtitle: schLoan
+                    ? `${schLoan.member_name} · ${String(schLoan.product).toUpperCase()} Loan`
+                    : undefined,
+                  summaryPairs: schLoan
+                    ? [
+                        ['Member', schLoan.member_name],
+                        ['Principal', inr(schLoan.principal)],
+                        ['Monthly EMI', inr(schLoan.emi)],
+                        ['Tenure', `${schLoan.months} months @ ${schLoan.rate}% p.a.`],
+                      ]
+                    : undefined,
+                  columns: [
+                    { header: 'Month #' },
+                    { header: 'Principal', align: 'right' },
+                    { header: 'Interest', align: 'right' },
+                    { header: 'Balance', align: 'right' },
+                  ],
+                  rows: sch.map((s) => [s.no, inr(s.principal), inr(s.interest), inr(s.balance)]),
+                })
+              }
+            >
+              PDF / Print Schedule
+            </button>
+          </div>
           <table>
             <thead><tr><th>#</th><th className="num">Principal</th><th className="num">Interest</th><th className="num">Balance</th></tr></thead>
             <tbody>
