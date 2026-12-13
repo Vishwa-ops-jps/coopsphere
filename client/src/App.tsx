@@ -271,6 +271,19 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [apiError, setApiError] = useState('');
   const [loginNotice, setLoginNotice] = useState('');
+  const [updating, setUpdating] = useState(false);
+
+  const handleInAppUpdate = async () => {
+    setUpdating(true);
+    try {
+      await fetch(`${window.location.origin}/index.html?t=${Date.now()}`, {
+        cache: 'no-store',
+      });
+    } catch {
+      // Proceed with reload even if prefetch fails.
+    }
+    window.location.reload();
+  };
 
   useEffect(() => {
     const onExpired = (event: Event) => {
@@ -449,6 +462,15 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
+            <button
+              type="button"
+              className="notif-btn"
+              onClick={handleInAppUpdate}
+              disabled={updating}
+              title="Fetch latest app updates without reinstalling"
+            >
+              {updating ? 'Updating...' : '↻ Update'}
+            </button>
             {allowedNav.some((item) => item.key === 'Notifications') && (
               <button
                 type="button"
