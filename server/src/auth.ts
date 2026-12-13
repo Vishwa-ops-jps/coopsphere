@@ -12,6 +12,7 @@ export type AuthUser = {
   branch_id: string;
   name: string;
   branch_name?: string;
+  member_id?: string | null;
 };
 
 function getJwtSecret(): string {
@@ -120,6 +121,7 @@ authRouter.post(
       branch_id: u.branch_id,
       name: u.name,
       branch_name: u.branch_name,
+      member_id: u.member_id || null,
     };
     res.json({ token: jwt.sign(p, secret, { expiresIn: '2h' }), user: p });
   })

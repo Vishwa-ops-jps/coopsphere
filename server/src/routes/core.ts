@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import bcrypt from 'bcryptjs';
 import { auth, me } from '../auth.js';
 import { audit, pool, wrap } from '../db.js';
 import { HttpError } from '../errors.js';
@@ -176,6 +177,99 @@ coreRouter.post(
   })
 );
 
+coreRouter.post(
+  '/members/:id/create-login',
+  auth('officer', 'manager', 'admin'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    const { username, password } = req.body || {};
+    if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+      throw new HttpError('Password must be 6–128 characters');
+    }
+    const branchFilter = u.role === 'admin' ? '' : ' AND branch_id=$2';
+    const mRes = await pool.query(
+      `SELECT * FROM members WHERE id=$1${branchFilter}`,
+      u.role === 'admin' ? [req.params.id] : [req.params.id, u.branch_id]
+    );
+    const member = mRes.rows[0];
+    if (!member) throw new HttpError('Member not found', 404);
+
+    const cleanUser =
+      typeof username === 'string' && username.trim()
+        ? username.trim()
+        : member.member_number;
+    const hash = await bcrypt.hash(password, 12);
+    const existing = await pool.query(
+      'SELECT id FROM users WHERE member_id=$1',
+      [member.id]
+    );
+    let userRow;
+    if (existing.rows.length) {
+      userRow = (
+        await pool.query(
+          `UPDATE users SET username=$1, password_hash=$2, name=$3, status='active'
+           WHERE member_id=$4 RETURNING id, username, name, role, member_id`,
+          [cleanUser, hash, member.name, member.id]
+        )
+      ).rows[0];
+    } else {
+      userRow = (
+        await pool.query(
+          `INSERT INTO users(username, password_hash, name, role, branch_id, member_id)
+           VALUES($1, $2, $3, 'member', $4, $5)
+           RETURNING id, username, name, role, member_id`,
+          [cleanUser, hash, member.name, member.branch_id, member.id]
+        )
+      ).rows[0];
+    }
+    await audit(pool, u.id, 'create_member_login', 'member', member.id, {
+      username: cleanUser,
+    });
+    res.status(201).json(userRow);
+  })
+);
+
+coreRouter.get(
+  '/portal/me',
+  auth('member'),
+  wrap(async (req, res) => {
+    const u = me(req);
+    if (!u.member_id) throw new HttpError('No member profile linked to this account', 404);
+    const profile = (
+      await pool.query(
+        `SELECT m.*, b.name AS branch_name
+         FROM members m LEFT JOIN branches b ON b.id = m.branch_id
+         WHERE m.id=$1`,
+        [u.member_id]
+      )
+    ).rows[0];
+    if (!profile) throw new HttpError('Member profile not found', 404);
+    const accounts = (
+      await pool.query(
+        'SELECT * FROM accounts WHERE member_id=$1 ORDER BY created_at DESC',
+        [u.member_id]
+      )
+    ).rows;
+    const transactions = (
+      await pool.query(
+        `SELECT t.*, a.account_number
+         FROM transactions t
+         JOIN accounts a ON a.id = t.account_id
+         WHERE a.member_id=$1
+         ORDER BY t.created_at DESC LIMIT 50`,
+        [u.member_id]
+      )
+    ).rows;
+    const loans = (
+      await pool.query(
+        'SELECT * FROM loans WHERE member_id=$1 ORDER BY created_at DESC',
+        [u.member_id]
+      )
+    ).rows;
+    res.json({ profile, accounts, transactions, loans });
+  })
+);
+
 // Accounts
 coreRouter.get(
   '/accounts',
@@ -290,6 +384,14 @@ coreRouter.get(
   '/accounts/:id/statement',
   auth(),
   wrap(async (req, res) => {
+    const u = me(req);
+    if (u.role === 'member') {
+      const own = await pool.query(
+        'SELECT id FROM accounts WHERE id=$1 AND member_id=$2',
+        [req.params.id, u.member_id]
+      );
+      if (!own.rows.length) throw new HttpError('Forbidden', 403);
+    }
     const r = await pool.query(
       `SELECT t.*, u.name maker FROM transactions t
        LEFT JOIN users u ON u.id=t.maker_id
@@ -557,9 +659,13 @@ coreRouter.get(
   '/loans/:id/schedule',
   auth(),
   wrap(async (req, res) => {
+    const u = me(req);
     const l = (await pool.query('SELECT * FROM loans WHERE id=$1', [req.params.id]))
       .rows[0];
     if (!l) throw new HttpError('Loan not found', 404);
+    if (u.role === 'member' && l.member_id !== u.member_id) {
+      throw new HttpError('Forbidden', 403);
+    }
     let bal = l.principal;
     const r = l.rate / 1200;
     const out = [];

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, fd, isTokenExpired, User } from './api';
 import { AiChat } from './components/AiChat';
 import { Accounts, Dashboard, Loans, Members, Transactions } from './pages/CorePages';
+import { CustomerPortal } from './pages/CustomerPortal';
 import { PigmyPage } from './pages/PigmyPage';
 import {
   Accounting,
@@ -181,35 +182,49 @@ type NavDef = {
   element: (u: User, onNav: (v: string) => void) => JSX.Element;
 };
 
+const STAFF_ROLES = ['admin', 'manager', 'officer', 'cashier', 'accountant', 'auditor'];
+
 const NAV_ITEMS: NavDef[] = [
+  {
+    key: 'Portal',
+    label: 'My Banking',
+    short: 'MY',
+    roles: ['member'],
+    element: () => <CustomerPortal />,
+  },
   {
     key: 'Dashboard',
     label: 'Dashboard',
     short: 'DB',
+    roles: STAFF_ROLES,
     element: (u, onNav) => <Dashboard onNav={onNav} userName={u.name} />,
   },
   {
     key: 'Members',
     label: 'Customer Management',
     short: 'CM',
+    roles: STAFF_ROLES,
     element: (u) => <Members role={u.role} />,
   },
   {
     key: 'Accounts',
     label: 'Account Management',
     short: 'AM',
+    roles: STAFF_ROLES,
     element: (u) => <Accounts role={u.role} />,
   },
   {
     key: 'Transactions',
     label: 'Transactions',
     short: 'TX',
+    roles: STAFF_ROLES,
     element: (u) => <Transactions role={u.role} />,
   },
   {
     key: 'Loans',
     label: 'Loan Management',
     short: 'LN',
+    roles: STAFF_ROLES,
     element: (u) => <Loans role={u.role} />,
   },
   {

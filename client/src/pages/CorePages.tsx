@@ -105,6 +105,10 @@ export function Members({ role }: { role: string }) {
   const [photoUrl, setPhotoUrl] = useState('');
   const [docUrl, setDocUrl] = useState('');
   const [viewMember, setViewMember] = useState<Row | null>(null);
+  const [loginMember, setLoginMember] = useState<Row | null>(null);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginMsg, setLoginMsg] = useState('');
 
   const add = async (e: FormEvent) => {
     const f = fd(e);
@@ -215,6 +219,19 @@ export function Members({ role }: { role: string }) {
                   {(r.kyc_photo_url || r.kyc_doc_url) && (
                     <button className="btn sm" onClick={() => setViewMember(r)}>Docs</button>
                   )}{' '}
+                  {['officer', 'manager', 'admin'].includes(role) && (
+                    <button
+                      className="btn sm"
+                      onClick={() => {
+                        setLoginMember(r);
+                        setLoginUsername(r.member_number);
+                        setLoginPassword('');
+                        setLoginMsg('');
+                      }}
+                    >
+                      Set Login
+                    </button>
+                  )}{' '}
                   {['officer', 'manager', 'admin'].includes(role) && r.kyc_status === 'pending' && (
                     <>
                       <button className="btn sm alt" onClick={() => verifyKyc(r.id, 'verified')}>Verify</button>{' '}
@@ -227,6 +244,39 @@ export function Members({ role }: { role: string }) {
           </tbody>
         </table>
       </div>
+      {loginMember && (
+        <form
+          className="panel row"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              const res = await api(`/members/${loginMember.id}/create-login`, 'POST', {
+                username: loginUsername,
+                password: loginPassword,
+              });
+              setLoginMsg(`Customer login ready: ${res.username}`);
+              setErr('');
+            } catch (x: any) {
+              setErr(x.message);
+            }
+          }}
+        >
+          <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ margin: 0 }}>Customer Login — {loginMember.name} ({loginMember.member_number})</h3>
+            <button type="button" className="btn sm no" onClick={() => setLoginMember(null)}>Close</button>
+          </div>
+          <label>
+            Login ID
+            <input value={loginUsername} onChange={(e) => setLoginUsername(e.target.value)} required />
+          </label>
+          <label>
+            Password (min 6 chars)
+            <input type="text" minLength={6} value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} required />
+          </label>
+          <button className="btn alt">Save Customer Login</button>
+          {loginMsg && <div className="chip active">{loginMsg}</div>}
+        </form>
+      )}
       {viewMember && (
         <div className="panel">
           <div className="top-row">
