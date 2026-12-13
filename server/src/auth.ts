@@ -136,47 +136,20 @@ authRouter.post(
   '/customer-register',
   loginRateLimit,
   wrap(async (req, res) => {
-    const { account_number, phone, email, username, password } = req.body || {};
+    const { name, account_number, phone, email, username, password } = req.body || {};
     const acctNo = typeof account_number === 'string' ? account_number.trim() : '';
     const normPhone = normalizePhone(phone);
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     const cleanUser =
-      typeof username === 'string' && username.trim() ? username.trim() : acctNo;
+      typeof username === 'string' && username.trim() ? username.trim() : cleanEmail;
 
-    if (!acctNo || !normPhone || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      throw new HttpError('Account number, registered phone number, and valid email are required');
+    if (!normPhone || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new HttpError('Phone number and valid email are required');
     }
     if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
       throw new HttpError('Password must be 6–128 characters');
     }
 
-    const r = await pool.query(
-      `SELECT m.*, a.account_number, b.name AS branch_name
-       FROM accounts a
-       JOIN members m ON m.id = a.member_id
-       LEFT JOIN branches b ON b.id = m.branch_id
-       WHERE UPPER(a.account_number) = UPPER($1) AND a.status <> 'closed'`,
-      [acctNo]
-    );
-    const member = r.rows[0];
-    if (!member) {
-      throw new HttpError('Bank account number not found', 404);
-    }
-    const storedPhone = normalizePhone(member.phone);
-    if (!storedPhone || storedPhone !== normPhone) {
-      throw new HttpError('Phone number does not match the registered number on this account', 403);
-    }
-    if (member.email && String(member.email).trim().toLowerCase() !== cleanEmail) {
-      throw new HttpError('Email ID does not match the email registered on this account', 403);
-    }
-
-    const existingLogin = await pool.query(
-      'SELECT id FROM users WHERE member_id=$1',
-      [member.id]
-    );
-    if (existingLogin.rows.length) {
-      throw new HttpError('Customer login already exists for this account. Please sign in.', 409);
-    }
     const userTaken = await pool.query(
       'SELECT id FROM users WHERE LOWER(username)=LOWER($1)',
       [cleanUser]
@@ -185,8 +158,58 @@ authRouter.post(
       throw new HttpError('Username is already taken. Please choose another username.', 409);
     }
 
-    if (!member.email) {
-      await pool.query('UPDATE members SET email=$1 WHERE id=$2', [cleanEmail, member.id]);
+    let member: any = null;
+    if (acctNo) {
+      const r = await pool.query(
+        `SELECT m.*, a.account_number, b.name AS branch_name
+         FROM accounts a
+         JOIN members m ON m.id = a.member_id
+         LEFT JOIN branches b ON b.id = m.branch_id
+         WHERE UPPER(a.account_number) = UPPER($1) AND a.status <> 'closed'`,
+        [acctNo]
+      );
+      member = r.rows[0] || null;
+      if (member) {
+        const existingLogin = await pool.query(
+          'SELECT id FROM users WHERE member_id=$1',
+          [member.id]
+        );
+        if (existingLogin.rows.length) {
+          throw new HttpError('Customer login already exists for this account. Please sign in.', 409);
+        }
+        if (!member.email) {
+          await pool.query('UPDATE members SET email=$1 WHERE id=$2', [cleanEmail, member.id]);
+        }
+      }
+    }
+
+    if (!member) {
+      const displayName =
+        typeof name === 'string' && name.trim() ? name.trim() : cleanUser;
+      const branch = (
+        await pool.query("SELECT id, name FROM branches ORDER BY (code = 'HO') DESC LIMIT 1")
+      ).rows[0];
+      if (!branch) throw new HttpError('No bank branch configured', 500);
+
+      const newMember = (
+        await pool.query(
+          `INSERT INTO members(name, phone, email, branch_id)
+           VALUES($1, $2, $3, $4) RETURNING *`,
+          [displayName, normPhone, cleanEmail, branch.id]
+        )
+      ).rows[0];
+      const newAcct = (
+        await pool.query(
+          `INSERT INTO accounts(member_id, type, balance, branch_id)
+           VALUES($1, 'savings', 0, $2) RETURNING account_number`,
+          [newMember.id, branch.id]
+        )
+      ).rows[0];
+      member = {
+        ...newMember,
+        account_number: newAcct.account_number,
+        branch_name: branch.name,
+      };
     }
 
     const hash = await bcrypt.hash(password, 12);

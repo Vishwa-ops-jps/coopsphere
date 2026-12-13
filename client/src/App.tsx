@@ -176,6 +176,7 @@ function Login({
               setErr('');
               try {
                 const d = await api('/auth/customer-register', 'POST', {
+                  name: f.name,
                   account_number: f.account_number,
                   phone: f.phone,
                   email: f.email,
@@ -193,20 +194,24 @@ function Login({
             }}
           >
             <label>
-              Bank Account Number
-              <input name="account_number" placeholder="e.g. A100001" required />
+              Full Name
+              <input name="name" placeholder="Your full name" required />
             </label>
             <label>
-              Registered Mobile Number
-              <input name="phone" type="tel" placeholder="10-digit mobile linked to account" required />
+              Mobile Number
+              <input name="phone" type="tel" placeholder="10-digit mobile number" required />
             </label>
             <label>
               Email ID
               <input name="email" type="email" placeholder="you@example.com" required />
             </label>
             <label>
+              Bank Account Number (Optional)
+              <input name="account_number" placeholder="Leave blank to auto-open savings account" />
+            </label>
+            <label>
               Create Login Username
-              <input name="username" placeholder="e.g. A100001 or your name" required />
+              <input name="username" placeholder="Choose a username" required />
             </label>
             <label>
               Create Password (min 6 chars)
