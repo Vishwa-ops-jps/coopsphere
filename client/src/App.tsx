@@ -280,9 +280,9 @@ export default function App() {
         cache: 'no-store',
       });
     } catch {
-      // Proceed with reload even if prefetch fails.
+      // Proceed with cache-busted navigation even if prefetch fails.
     }
-    window.location.reload();
+    window.location.replace(`${window.location.origin}/?v=${Date.now()}`);
   };
 
   useEffect(() => {
