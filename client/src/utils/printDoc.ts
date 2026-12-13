@@ -1,19 +1,34 @@
-const LOGO_URL = `${window.location.origin}/assets/shri-chidambara-cooperative-bank-logo.png`;
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
 
-function escapeHtml(value: unknown): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+const LOGO_URL = `${window.location.origin}/assets/shri-chidambara-cooperative-bank-logo.png`;
 
 export type PrintableColumn = {
   header: string;
   align?: 'left' | 'right';
 };
 
-export function openPrintableDocument(opts: {
+function cleanPdfText(value: unknown): string {
+  return String(value ?? '').replace(/₹/g, 'Rs. ');
+}
+
+async function loadLogoDataUrl(): Promise<string | null> {
+  try {
+    const res = await fetch(LOGO_URL);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed'));
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function openPrintableDocument(opts: {
   title: string;
   subtitle?: string;
   summaryPairs?: Array<[string, string]>;
@@ -21,93 +36,129 @@ export function openPrintableDocument(opts: {
   rows?: Array<Array<string | number>>;
   footerNote?: string;
 }) {
-  const win = window.open('', '_blank', 'width=860,height=720');
-  if (!win) {
-    window.print();
-    return;
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 36;
+  let y = 32;
+
+  const logoData = await loadLogoDataUrl();
+  if (logoData) {
+    try {
+      doc.addImage(logoData, 'PNG', margin, y, 42, 42);
+    } catch {
+      // Ignore logo render failure and continue with text header.
+    }
   }
 
-  const summaryHtml = (opts.summaryPairs || [])
-    .map(
-      ([k, v]) =>
-        `<div class="pair"><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`
-    )
-    .join('');
+  const textX = logoData ? margin + 52 : margin;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(8, 47, 104);
+  doc.text('SHRI CHIDAMBARA SOUHARADA PATTINA SAHAKARI NIYAMITA', textX, y + 16);
 
-  const tableHtml =
-    opts.columns && opts.rows
-      ? `<table>
-          <thead><tr>${opts.columns
-            .map(
-              (c) =>
-                `<th style="text-align:${c.align === 'right' ? 'right' : 'left'}">${escapeHtml(
-                  c.header
-                )}</th>`
-            )
-            .join('')}</tr></thead>
-          <tbody>${opts.rows
-            .map(
-              (r) =>
-                `<tr>${r
-                  .map(
-                    (cell, idx) =>
-                      `<td style="text-align:${
-                        opts.columns?.[idx]?.align === 'right' ? 'right' : 'left'
-                      }">${escapeHtml(cell)}</td>`
-                  )
-                  .join('')}</tr>`
-            )
-            .join('')}</tbody>
-        </table>`
-      : '';
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(91, 107, 130);
+  doc.text('Bengaluru · Official Banking Document', textX, y + 32);
 
-  win.document.write(`<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>${escapeHtml(opts.title)} — Shri Chidambara Bank</title>
-  <style>
-    body { font-family: "Segoe UI", Arial, sans-serif; color: #172D4D; margin: 24px; }
-    .hdr { display: flex; align-items: center; gap: 14px; border-bottom: 2px solid #082F68; padding-bottom: 12px; margin-bottom: 16px; }
-    .hdr img { width: 58px; height: 58px; object-fit: contain; }
-    .bank { font-family: Georgia, serif; font-size: 16px; font-weight: 700; color: #082F68; }
-    .sub { font-size: 12px; color: #5B6B82; margin-top: 2px; }
-    h1 { font-family: Georgia, serif; font-size: 19px; color: #082F68; margin: 0 0 4px; }
-    .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 14px 0 18px; }
-    .pair { border: 1.5px solid #082F68; border-radius: 8px; padding: 8px 10px; }
-    .pair span { display: block; font-size: 11px; color: #5B6B82; }
-    .pair strong { font-size: 14px; color: #082F68; }
-    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
-    th { background: #082F68; color: #fff; padding: 8px 10px; }
-    td { padding: 7px 10px; border-bottom: 1px solid #E4E8EF; }
-    tr:nth-child(even) td { background: #F5F7FB; }
-    .foot { margin-top: 20px; font-size: 11px; color: #5B6B82; border-top: 1px solid #E4E8EF; padding-top: 8px; display: flex; justify-content: space-between; }
-    @media print { .no-print { display: none; } body { margin: 12px; } }
-  </style>
-</head>
-<body>
-  <div class="hdr">
-    <img src="${LOGO_URL}" alt="Bank Logo" />
-    <div>
-      <div class="bank">SHRI CHIDAMBARA SOUHARADA PATTINA SAHAKARI NIYAMITA</div>
-      <div class="sub">Bengaluru · Official Banking Document</div>
-    </div>
-  </div>
-  <h1>${escapeHtml(opts.title)}</h1>
-  ${opts.subtitle ? `<div class="sub">${escapeHtml(opts.subtitle)}</div>` : ''}
-  ${summaryHtml ? `<div class="summary">${summaryHtml}</div>` : ''}
-  ${tableHtml}
-  <div class="foot">
-    <span>${escapeHtml(opts.footerNote || 'System generated document — Shri Chidambara Bank')}</span>
-    <span>Printed: ${escapeHtml(new Date().toLocaleString())}</span>
-  </div>
-  <div class="no-print" style="margin-top:16px">
-    <button onclick="window.print()" style="padding:8px 16px;background:#082F68;color:#fff;border:0;border-radius:6px;cursor:pointer;">Save as PDF / Print</button>
-  </div>
-  <script>setTimeout(() => window.print(), 250);</script>
-</body>
-</html>`);
-  win.document.close();
+  y += 52;
+  doc.setDrawColor(8, 47, 104);
+  doc.setLineWidth(1.5);
+  doc.line(margin, y, pageWidth - margin, y);
+  y += 20;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(8, 47, 104);
+  doc.text(cleanPdfText(opts.title), margin, y);
+  y += 16;
+
+  if (opts.subtitle) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(91, 107, 130);
+    doc.text(cleanPdfText(opts.subtitle), margin, y);
+    y += 16;
+  }
+
+  if (opts.summaryPairs && opts.summaryPairs.length > 0) {
+    const colW = (pageWidth - margin * 2 - 10) / 2;
+    for (let i = 0; i < opts.summaryPairs.length; i += 2) {
+      const rowPairs = opts.summaryPairs.slice(i, i + 2);
+      rowPairs.forEach(([k, v], idx) => {
+        const bx = margin + idx * (colW + 10);
+        doc.setDrawColor(8, 47, 104);
+        doc.setLineWidth(0.8);
+        doc.roundedRect(bx, y, colW, 38, 4, 4);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(91, 107, 130);
+        doc.text(cleanPdfText(k), bx + 8, y + 13);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.setTextColor(23, 45, 77);
+        doc.text(cleanPdfText(v), bx + 8, y + 29, { maxWidth: colW - 16 });
+      });
+      y += 46;
+    }
+  }
+
+  if (opts.columns && opts.rows) {
+    autoTable(doc, {
+      startY: y + 4,
+      margin: { left: margin, right: margin },
+      head: [opts.columns.map((c) => cleanPdfText(c.header))],
+      body: opts.rows.map((r) => r.map((cell) => cleanPdfText(cell))),
+      styles: { fontSize: 9, cellPadding: 6, textColor: [23, 45, 77] },
+      headStyles: { fillColor: [8, 47, 104], textColor: [255, 255, 255], fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [245, 247, 251] },
+      columnStyles: opts.columns.reduce<Record<number, { halign: 'left' | 'right' }>>(
+        (acc, c, idx) => {
+          if (c.align === 'right') acc[idx] = { halign: 'right' };
+          return acc;
+        },
+        {}
+      ),
+    });
+    const lastY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY;
+    y = (lastY || y) + 20;
+  } else {
+    y += 12;
+  }
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(91, 107, 130);
+  doc.text(
+    cleanPdfText(opts.footerNote || 'System generated document — Shri Chidambara Bank'),
+    margin,
+    Math.min(y, doc.internal.pageSize.getHeight() - 28)
+  );
+  doc.text(
+    `Generated: ${new Date().toLocaleString()}`,
+    pageWidth - margin,
+    Math.min(y, doc.internal.pageSize.getHeight() - 28),
+    { align: 'right' }
+  );
+
+  const slug = opts.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const filename = `shri-chidambara-${slug || 'document'}.pdf`;
+
+  const pdfBlob = doc.output('blob');
+  try {
+    const file = new File([pdfBlob], filename, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ title: opts.title, files: [file] });
+      return;
+    }
+  } catch {
+    // Fall back to direct browser download
+  }
+
+  doc.save(filename);
 }
 
 export async function compressImageFile(file: File, maxDim = 480, quality = 0.72): Promise<string> {
