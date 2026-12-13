@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { API_BASE, api, Chip, EmptyRow, fd, getToken, inr, Row, useList } from '../api';
+import { openPrintableDocument } from '../utils/printDoc';
 
 export function Accounting({ role }: { role: string }) {
   const [data, setData] = useState<Row | null>(null);
@@ -389,23 +390,83 @@ export function HR({ role }: { role: string }) {
 
 export function Reports() {
   const [data, setData] = useState<Row | null>(null);
+  const [exportErr, setExportErr] = useState('');
+  const [exported, setExported] = useState<{ kind: string; csv: string; rows: string[][] } | null>(null);
+  const [copied, setCopied] = useState(false);
+
   useEffect(() => { api('/reports/summary').then(setData).catch(() => {}); }, []);
 
+  const parseCsvRows = (csv: string): string[][] =>
+    csv
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => {
+        const out: string[] = [];
+        let cur = '';
+        let inQ = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"') {
+            if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+            else inQ = !inQ;
+          } else if (ch === ',' && !inQ) {
+            out.push(cur);
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        out.push(cur);
+        return out;
+      });
+
   const downloadCsv = async (kind: string) => {
-    const r = await fetch(`${API_BASE}/reports/export/${kind}`, {
-      headers: { Authorization: 'Bearer ' + getToken() },
-    });
-    if (!r.ok) {
-      window.dispatchEvent(new CustomEvent('api:error', { detail: 'Failed to export report.' }));
-      return;
+    setExportErr('');
+    setCopied(false);
+    try {
+      const r = await fetch(`${API_BASE}/reports/export/${kind}`, {
+        headers: { Authorization: 'Bearer ' + getToken() },
+      });
+      if (!r.ok) {
+        const msg = 'Failed to export report.';
+        setExportErr(msg);
+        window.dispatchEvent(new CustomEvent('api:error', { detail: msg }));
+        return;
+      }
+      const csv = await r.text();
+      const rows = parseCsvRows(csv);
+      setExported({ kind, csv, rows });
+
+      // Trigger file download for desktop/mobile browsers
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `coopsphere-${kind}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch {
+      setExportErr('Failed to export report.');
     }
-    const blob = await r.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `coopsphere-${kind}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  };
+
+  const shareCsv = async () => {
+    if (!exported) return;
+    const filename = `coopsphere-${exported.kind}.csv`;
+    try {
+      const file = new File([exported.csv], filename, { type: 'text/csv' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: filename, files: [file] });
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ title: filename, text: exported.csv });
+      }
+    } catch {
+      // User cancelled share sheet
+    }
   };
 
   if (!data) return <p>Loading reports...</p>;
@@ -414,14 +475,62 @@ export function Reports() {
     <>
       <h2>Reports & Analytics</h2>
       <div className="panel">
-        <h3>Export Reports (CSV / Excel)</h3>
+        <h3>Export Reports (CSV / Excel / PDF)</h3>
         <div className="quick-grid">
           <button className="btn sm" onClick={() => downloadCsv('members')}>Export Members CSV</button>
           <button className="btn sm" onClick={() => downloadCsv('accounts')}>Export Accounts CSV</button>
           <button className="btn sm" onClick={() => downloadCsv('transactions')}>Export Transactions CSV</button>
           <button className="btn sm" onClick={() => downloadCsv('loans')}>Export Loans & NPA CSV</button>
         </div>
+        {exportErr && <div className="err" role="alert">{exportErr}</div>}
       </div>
+      {exported && (
+        <div className="panel">
+          <div className="top-row">
+            <h3>Exported: {exported.kind.toUpperCase()} ({Math.max(0, exported.rows.length - 1)} records)</h3>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {typeof navigator !== 'undefined' && 'share' in navigator && (
+                <button className="btn sm alt" onClick={shareCsv}>Share / Save CSV</button>
+              )}
+              <button
+                className="btn sm"
+                onClick={() => {
+                  const [headers = [], ...bodyRows] = exported.rows;
+                  openPrintableDocument({
+                    title: `${exported.kind.toUpperCase()} Report`,
+                    columns: headers.map((h) => ({ header: h })),
+                    rows: bodyRows,
+                  });
+                }}
+              >
+                PDF / Print Table
+              </button>
+              <button
+                className="btn sm"
+                onClick={async () => {
+                  await navigator.clipboard?.writeText(exported.csv);
+                  setCopied(true);
+                }}
+              >
+                {copied ? 'Copied!' : 'Copy CSV'}
+              </button>
+              <button className="btn sm no" onClick={() => setExported(null)}>Close</button>
+            </div>
+          </div>
+          {exported.rows.length > 0 && (
+            <table>
+              <thead>
+                <tr>{exported.rows[0].map((h, i) => <th key={i}>{h}</th>)}</tr>
+              </thead>
+              <tbody>
+                {exported.rows.slice(1, 21).map((r, ri) => (
+                  <tr key={ri}>{r.map((cell, ci) => <td key={ci}>{cell}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
       <div className="grid-2">
         <div className="panel">
           <h3>Accounts by Product</h3>
