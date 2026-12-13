@@ -726,6 +726,10 @@ select:focus {
   box-shadow: 0 6px 20px rgba(8, 47, 104, 0.25);
 }
 
+.ai-label-mobile {
+  display: none;
+}
+
 .ai-box {
   width: 340px;
   max-height: 460px;
@@ -981,6 +985,16 @@ select:focus {
   .ai-wrap {
     right: 12px;
     bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  .ai-fab {
+    padding: 9px 13px;
+    font-size: 13px;
+  }
+  .ai-label-desktop {
+    display: none;
+  }
+  .ai-label-mobile {
+    display: inline;
   }
   .ai-box {
     width: calc(100vw - 24px);

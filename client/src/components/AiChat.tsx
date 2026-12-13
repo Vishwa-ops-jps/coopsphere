@@ -66,8 +66,15 @@ export function AiChat({ open, setOpen }: { open: boolean; setOpen: (v: boolean 
           </form>
         </div>
       )}
-      <button className="ai-fab" onClick={() => setOpen((o) => !o)}>
-        {open ? 'Close AI' : '✦ CoopSphere AI'}
+      <button className="ai-fab" onClick={() => setOpen((o) => !o)} aria-label="Toggle Banking Assistant">
+        {open ? (
+          '✕'
+        ) : (
+          <>
+            <span className="ai-label-desktop">✦ CoopSphere AI</span>
+            <span className="ai-label-mobile">✦ AI</span>
+          </>
+        )}
       </button>
     </div>
   );
